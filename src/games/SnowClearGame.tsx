@@ -16,6 +16,10 @@ interface SnowClearGameProps {
   bgmEnabled: boolean;
   onToggleSfx: () => void;
   onToggleBgm: () => void;
+  mirrorX: boolean;
+  flipY: boolean;
+  onToggleMirrorX: () => void;
+  onToggleFlipY: () => void;
 }
 
 export const SnowClearGame: React.FC<SnowClearGameProps> = ({
@@ -28,6 +32,10 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
   bgmEnabled,
   onToggleSfx,
   onToggleBgm,
+  mirrorX,
+  flipY,
+  onToggleMirrorX,
+  onToggleFlipY,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const bgVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -201,8 +209,8 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
       // Draw webcam background if available, otherwise cute winter cabin scene
       if (cameraStatus === 'ready' && bgVideoRef.current && bgVideoRef.current.readyState >= 2) {
         ctx.save();
-        ctx.translate(W, 0);
-        ctx.scale(-1, 1);
+        ctx.translate(motionEngine.mirrored ? W : 0, motionEngine.flipY ? H : 0);
+        ctx.scale(motionEngine.mirrored ? -1 : 1, motionEngine.flipY ? -1 : 1);
         ctx.drawImage(bgVideoRef.current, 0, 0, W, H);
         ctx.restore();
       } else {
@@ -309,6 +317,10 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
         bgmEnabled={bgmEnabled}
         onToggleSfx={onToggleSfx}
         onToggleBgm={onToggleBgm}
+        mirrorX={mirrorX}
+        flipY={flipY}
+        onToggleMirrorX={onToggleMirrorX}
+        onToggleFlipY={onToggleFlipY}
       />
 
       {/* 1P / 2P Toggle Pill */}

@@ -2,6 +2,8 @@ import React, { useEffect, useRef } from 'react';
 import {
   Camera,
   CameraOff,
+  FlipHorizontal2,
+  FlipVertical2,
   Maximize2,
   Music,
   Play,
@@ -25,6 +27,10 @@ interface LobbyProps {
   onToggleBgm: () => void;
   sensitivity: number;
   onChangeSensitivity: (val: number) => void;
+  mirrorX: boolean;
+  flipY: boolean;
+  onToggleMirrorX: () => void;
+  onToggleFlipY: () => void;
 }
 
 const GAMES: {
@@ -92,6 +98,10 @@ export const Lobby: React.FC<LobbyProps> = ({
   onToggleBgm,
   sensitivity,
   onChangeSensitivity,
+  mirrorX,
+  flipY,
+  onToggleMirrorX,
+  onToggleFlipY,
 }) => {
   const previewRef = useRef<HTMLVideoElement | null>(null);
 
@@ -181,7 +191,12 @@ export const Lobby: React.FC<LobbyProps> = ({
         <div className="footer-group camera-group">
           {cameraStatus === 'ready' && stream ? (
             <div className="lobby-cam-preview">
-              <video ref={previewRef} muted playsInline />
+              <video
+                ref={previewRef}
+                muted
+                playsInline
+                style={{ transform: `scale(${mirrorX ? -1 : 1}, ${flipY ? -1 : 1})` }}
+              />
               <span className="cam-status-ok">
                 <Camera size={16} /> 웹캠 연결됨
               </span>
@@ -230,6 +245,24 @@ export const Lobby: React.FC<LobbyProps> = ({
               onChange={(e) => onChangeSensitivity(60 - Number(e.target.value))}
             />
           </label>
+
+          <button
+            className={`footer-icon-btn ${mirrorX ? 'active' : ''}`}
+            onClick={onToggleMirrorX}
+            title="카메라 좌우 반전"
+          >
+            <FlipHorizontal2 size={18} />
+            <span>좌우반전</span>
+          </button>
+
+          <button
+            className={`footer-icon-btn ${flipY ? 'active' : ''}`}
+            onClick={onToggleFlipY}
+            title="카메라 상하 반전"
+          >
+            <FlipVertical2 size={18} />
+            <span>상하반전</span>
+          </button>
 
           <button
             className={`footer-icon-btn ${bgmEnabled ? 'active' : ''}`}

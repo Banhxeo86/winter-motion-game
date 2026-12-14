@@ -16,6 +16,10 @@ interface FishGameProps {
   bgmEnabled: boolean;
   onToggleSfx: () => void;
   onToggleBgm: () => void;
+  mirrorX: boolean;
+  flipY: boolean;
+  onToggleMirrorX: () => void;
+  onToggleFlipY: () => void;
 }
 
 type ItemKind = 'fish' | 'goldfish' | 'ice' | 'boot';
@@ -47,6 +51,10 @@ export const FishGame: React.FC<FishGameProps> = ({
   bgmEnabled,
   onToggleSfx,
   onToggleBgm,
+  mirrorX,
+  flipY,
+  onToggleMirrorX,
+  onToggleFlipY,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [score, setScore] = useState(0);
@@ -390,6 +398,10 @@ export const FishGame: React.FC<FishGameProps> = ({
         bgmEnabled={bgmEnabled}
         onToggleSfx={onToggleSfx}
         onToggleBgm={onToggleBgm}
+        mirrorX={mirrorX}
+        flipY={flipY}
+        onToggleMirrorX={onToggleMirrorX}
+        onToggleFlipY={onToggleFlipY}
       />
 
       <canvas
@@ -418,6 +430,8 @@ export const FishGame: React.FC<FishGameProps> = ({
       <WebcamPip
         stream={stream}
         cameraStatus={cameraStatus}
+        mirrored={mirrorX}
+        flipY={flipY}
         motionIntensity={motionIntensity}
         label="좌우 움직임 감지"
       />

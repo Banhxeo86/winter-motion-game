@@ -16,6 +16,10 @@ interface SkiGameProps {
   bgmEnabled: boolean;
   onToggleSfx: () => void;
   onToggleBgm: () => void;
+  mirrorX: boolean;
+  flipY: boolean;
+  onToggleMirrorX: () => void;
+  onToggleFlipY: () => void;
 }
 
 type ObstacleKind = 'tree' | 'snowman' | 'jump_log' | 'duck_arch';
@@ -38,6 +42,10 @@ export const SkiGame: React.FC<SkiGameProps> = ({
   bgmEnabled,
   onToggleSfx,
   onToggleBgm,
+  mirrorX,
+  flipY,
+  onToggleMirrorX,
+  onToggleFlipY,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [distance, setDistance] = useState(0);
@@ -570,6 +578,10 @@ export const SkiGame: React.FC<SkiGameProps> = ({
         bgmEnabled={bgmEnabled}
         onToggleSfx={onToggleSfx}
         onToggleBgm={onToggleBgm}
+        mirrorX={mirrorX}
+        flipY={flipY}
+        onToggleMirrorX={onToggleMirrorX}
+        onToggleFlipY={onToggleFlipY}
       />
 
       <canvas
@@ -598,6 +610,8 @@ export const SkiGame: React.FC<SkiGameProps> = ({
       <WebcamPip
         stream={stream}
         cameraStatus={cameraStatus}
+        mirrored={mirrorX}
+        flipY={flipY}
         motionIntensity={motionIntensity}
         label="좌우·점프·엎드려 감지"
       />

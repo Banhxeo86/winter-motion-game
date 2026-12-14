@@ -38,7 +38,8 @@ export class MotionEngine {
   private prevTopIntensity = 0;
   private lastJumpTime = 0;
   public sensitivity = 28; // Pixel diff threshold (lower = more sensitive)
-  public mirrored = true;
+  public mirrored = false;
+  public flipY = false;
 
   constructor() {
     this.canvas = document.createElement('canvas');
@@ -82,10 +83,8 @@ export class MotionEngine {
     }
 
     this.ctx.save();
-    if (this.mirrored) {
-      this.ctx.translate(this.width, 0);
-      this.ctx.scale(-1, 1);
-    }
+    this.ctx.translate(this.mirrored ? this.width : 0, this.flipY ? this.height : 0);
+    this.ctx.scale(this.mirrored ? -1 : 1, this.flipY ? -1 : 1);
     this.ctx.drawImage(this.video, 0, 0, this.width, this.height);
     this.ctx.restore();
 

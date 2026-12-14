@@ -6,6 +6,7 @@ interface WebcamPipProps {
   stream: MediaStream | null;
   cameraStatus: CameraStatus;
   mirrored?: boolean;
+  flipY?: boolean;
   motionIntensity?: number;
   label?: string;
 }
@@ -13,7 +14,8 @@ interface WebcamPipProps {
 export const WebcamPip: React.FC<WebcamPipProps> = ({
   stream,
   cameraStatus,
-  mirrored = true,
+  mirrored = false,
+  flipY = false,
   motionIntensity = 0,
   label,
 }) => {
@@ -35,7 +37,7 @@ export const WebcamPip: React.FC<WebcamPipProps> = ({
             muted
             playsInline
             className="webcam-pip-video"
-            style={{ transform: mirrored ? 'scaleX(-1)' : 'none' }}
+            style={{ transform: `scale(${mirrored ? -1 : 1}, ${flipY ? -1 : 1})` }}
           />
           <div className="webcam-pip-badge">
             <span

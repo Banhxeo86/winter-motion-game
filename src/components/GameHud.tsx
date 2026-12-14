@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, Heart, Music, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeft, FlipHorizontal2, FlipVertical2, Heart, Music, Volume2, VolumeX } from 'lucide-react';
 import { sound } from '../utils/sound';
 
 interface GameHudProps {
@@ -15,6 +15,10 @@ interface GameHudProps {
   bgmEnabled: boolean;
   onToggleSfx: () => void;
   onToggleBgm: () => void;
+  mirrorX?: boolean;
+  flipY?: boolean;
+  onToggleMirrorX?: () => void;
+  onToggleFlipY?: () => void;
 }
 
 export const GameHud: React.FC<GameHudProps> = ({
@@ -30,6 +34,10 @@ export const GameHud: React.FC<GameHudProps> = ({
   bgmEnabled,
   onToggleSfx,
   onToggleBgm,
+  mirrorX = false,
+  flipY = false,
+  onToggleMirrorX,
+  onToggleFlipY,
 }) => {
   return (
     <header className="game-hud">
@@ -74,6 +82,24 @@ export const GameHud: React.FC<GameHudProps> = ({
               />
             ))}
           </div>
+        )}
+        {onToggleMirrorX && (
+          <button
+            className={`hud-icon-btn ${mirrorX ? 'active' : ''}`}
+            onClick={onToggleMirrorX}
+            title="카메라 좌우 반전"
+          >
+            <FlipHorizontal2 size={20} />
+          </button>
+        )}
+        {onToggleFlipY && (
+          <button
+            className={`hud-icon-btn ${flipY ? 'active' : ''}`}
+            onClick={onToggleFlipY}
+            title="카메라 상하 반전"
+          >
+            <FlipVertical2 size={20} />
+          </button>
         )}
         <button
           className={`hud-icon-btn ${bgmEnabled ? 'active' : ''}`}

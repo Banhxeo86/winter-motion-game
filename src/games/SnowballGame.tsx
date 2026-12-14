@@ -16,6 +16,10 @@ interface SnowballGameProps {
   bgmEnabled: boolean;
   onToggleSfx: () => void;
   onToggleBgm: () => void;
+  mirrorX: boolean;
+  flipY: boolean;
+  onToggleMirrorX: () => void;
+  onToggleFlipY: () => void;
 }
 
 interface TargetBlock {
@@ -61,6 +65,10 @@ export const SnowballGame: React.FC<SnowballGameProps> = ({
   bgmEnabled,
   onToggleSfx,
   onToggleBgm,
+  mirrorX,
+  flipY,
+  onToggleMirrorX,
+  onToggleFlipY,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [score, setScore] = useState(0);
@@ -473,6 +481,10 @@ export const SnowballGame: React.FC<SnowballGameProps> = ({
         bgmEnabled={bgmEnabled}
         onToggleSfx={onToggleSfx}
         onToggleBgm={onToggleBgm}
+        mirrorX={mirrorX}
+        flipY={flipY}
+        onToggleMirrorX={onToggleMirrorX}
+        onToggleFlipY={onToggleFlipY}
       />
 
       <canvas
@@ -490,6 +502,8 @@ export const SnowballGame: React.FC<SnowballGameProps> = ({
       <WebcamPip
         stream={stream}
         cameraStatus={cameraStatus}
+        mirrored={mirrorX}
+        flipY={flipY}
         motionIntensity={motionIntensity}
         label="손 흔들기·터치로 명중"
       />

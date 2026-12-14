@@ -16,6 +16,8 @@ export const App: React.FC = () => {
   const [sfxEnabled, setSfxEnabled] = useState(true);
   const [bgmEnabled, setBgmEnabled] = useState(false);
   const [sensitivity, setSensitivity] = useState(28);
+  const [mirrorX, setMirrorX] = useState<boolean>(() => localStorage.getItem('winter_mirrorX') === 'true');
+  const [flipY, setFlipY] = useState<boolean>(() => localStorage.getItem('winter_flipY') === 'true');
 
   const hiddenVideoRef = useRef<HTMLVideoElement | null>(null);
   const motionEngine = useMemo(() => new MotionEngine(), []);
@@ -23,6 +25,14 @@ export const App: React.FC = () => {
   useEffect(() => {
     motionEngine.sensitivity = sensitivity;
   }, [sensitivity, motionEngine]);
+
+  useEffect(() => {
+    motionEngine.mirrored = mirrorX;
+    motionEngine.flipY = flipY;
+    motionEngine.reset();
+    localStorage.setItem('winter_mirrorX', String(mirrorX));
+    localStorage.setItem('winter_flipY', String(flipY));
+  }, [mirrorX, flipY, motionEngine]);
 
   const requestCamera = useCallback(async () => {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -86,6 +96,16 @@ export const App: React.FC = () => {
     sound.playClick();
   };
 
+  const toggleMirrorX = () => {
+    setMirrorX((v) => !v);
+    sound.playClick();
+  };
+
+  const toggleFlipY = () => {
+    setFlipY((v) => !v);
+    sound.playClick();
+  };
+
   const commonProps = {
     motionEngine,
     stream,
@@ -96,6 +116,10 @@ export const App: React.FC = () => {
     bgmEnabled,
     onToggleSfx: toggleSfx,
     onToggleBgm: toggleBgm,
+    mirrorX,
+    flipY,
+    onToggleMirrorX: toggleMirrorX,
+    onToggleFlipY: toggleFlipY,
   };
 
   return (
@@ -117,6 +141,10 @@ export const App: React.FC = () => {
           onToggleBgm={toggleBgm}
           sensitivity={sensitivity}
           onChangeSensitivity={setSensitivity}
+          mirrorX={mirrorX}
+          flipY={flipY}
+          onToggleMirrorX={toggleMirrorX}
+          onToggleFlipY={toggleFlipY}
         />
       )}
 
