@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Users, User } from 'lucide-react';
+import { Users } from 'lucide-react';
 import { GameHud } from '../components/GameHud';
 import { ResultModal } from '../components/ResultModal';
 import { CameraStatus, Difficulty, GameResult } from '../types';
-import { MotionEngine } from '../utils/motionEngine';
+import { MotionEngine, PLAYER_COLORS } from '../utils/motionEngine';
 import { sound } from '../utils/sound';
 
 interface SnowClearGameProps {
@@ -11,6 +11,8 @@ interface SnowClearGameProps {
   stream: MediaStream | null;
   cameraStatus: CameraStatus;
   difficulty: Difficulty;
+  playerCount: number;
+  onChangePlayerCount: (n: number) => void;
   onBack: () => void;
   sfxEnabled: boolean;
   bgmEnabled: boolean;
@@ -27,6 +29,8 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
   stream,
   cameraStatus,
   difficulty,
+  playerCount,
+  onChangePlayerCount,
   onBack,
   sfxEnabled,
   bgmEnabled,
@@ -39,8 +43,8 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const bgVideoRef = useRef<HTMLVideoElement | null>(null);
-  const [twoPlayer, setTwoPlayer] = useState(false);
-  const [progress, setProgress] = useState({ left: 0, right: 0, total: 0 });
+  const [zonePcts, setZonePcts] = useState<number[]>(() => Array(playerCount).fill(0));
+  const [totalPct, setTotalPct] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const [result, setResult] = useState<GameResult | null>(null);
   const [runKey, setRunKey] = useState(0);
@@ -55,7 +59,8 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
   }, [stream]);
 
   useEffect(() => {
-    setProgress({ left: 0, right: 0, total: 0 });
+    setZonePcts(Array(playerCount).fill(0));
+    setTotalPct(0);
     setElapsed(0);
     setResult(null);
     motionEngine.reset();
@@ -67,7 +72,6 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
 
     const cols = motionEngine.cols; // 32
     const rows = motionEngine.rows; // 18
-    // Snow thickness per cell: 1.0 = full snow, 0.0 = cleared
     const snow = new Float32Array(cols * rows).fill(1.0);
     const targetPct = 92;
     const clearPower = difficulty === 'easy' ? 0.55 : difficulty === 'normal' ? 0.42 : 0.3;
@@ -79,6 +83,7 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
     const startTime = lastTime;
     let ended = false;
     let lastSoundTime = 0;
+    let liveZonePcts = Array(playerCount).fill(0);
 
     const resize = () => {
       canvas.width = canvas.clientWidth * window.devicePixelRatio;
@@ -93,7 +98,7 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
 
       const W = canvas.width;
       const H = canvas.height;
-      const motion = motionEngine.process();
+      const motion = motionEngine.process(playerCount);
 
       if (!ended) {
         const sec = Math.floor((now - startTime) / 1000);
@@ -124,7 +129,7 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
           }
         }
 
-        // Multi-touch / smartboard touch wipe
+        // Multi-touch fallback
         for (const ptr of activePointersRef.current.values()) {
           const px = ptr.x * cols;
           const py = ptr.y * rows;
@@ -156,26 +161,27 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
           lastSoundTime = now;
         }
 
-        // Compute progress
-        let leftSum = 0;
-        let rightSum = 0;
-        const halfCols = cols / 2;
-        const halfCells = halfCols * rows;
+        // Compute per-zone progress (1..4 zones)
+        const sums = Array(playerCount).fill(0);
+        const counts = Array(playerCount).fill(0);
+        let allSum = 0;
 
         for (let gy = 0; gy < rows; gy++) {
           for (let gx = 0; gx < cols; gx++) {
             const cleared = 1 - snow[gy * cols + gx];
-            if (gx < halfCols) leftSum += cleared;
-            else rightSum += cleared;
+            const zi = Math.min(playerCount - 1, Math.floor((gx / cols) * playerCount));
+            sums[zi] += cleared;
+            counts[zi] += 1;
+            allSum += cleared;
           }
         }
 
-        const leftPct = Math.round((leftSum / halfCells) * 100);
-        const rightPct = Math.round((rightSum / halfCells) * 100);
-        const totalPct = Math.round(((leftSum + rightSum) / (cols * rows)) * 100);
-        setProgress({ left: leftPct, right: rightPct, total: totalPct });
+        liveZonePcts = sums.map((s, i) => Math.round((s / Math.max(1, counts[i])) * 100));
+        const overall = Math.round((allSum / (cols * rows)) * 100);
+        setZonePcts(liveZonePcts);
+        setTotalPct(overall);
 
-        if (!twoPlayer && totalPct >= targetPct) {
+        if (playerCount === 1 && overall >= targetPct) {
           ended = true;
           sound.playSuccess();
           const finalSec = Math.max(1, Math.round((now - startTime) / 1000));
@@ -187,26 +193,28 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
             timeSeconds: finalSec,
             stars: finalSec <= 15 ? 3 : finalSec <= 25 ? 2 : 1,
           });
-        } else if (twoPlayer && (leftPct >= targetPct || rightPct >= targetPct)) {
-          ended = true;
-          sound.playSuccess();
-          const finalSec = Math.max(1, Math.round((now - startTime) / 1000));
-          const winner = leftPct >= rightPct ? '🔵 왼쪽 팀' : '🔴 오른쪽 팀';
-          setResult({
-            success: true,
-            title: `${winner} 승리!`,
-            subtitle: `둘이서 대결 완료! (${finalSec}초 기록)`,
-            score: Math.max(leftPct, rightPct) * 3,
-            timeSeconds: finalSec,
-            stars: 3,
-          });
+        } else if (playerCount > 1) {
+          const winnerIdx = liveZonePcts.findIndex((p) => p >= targetPct);
+          if (winnerIdx !== -1) {
+            ended = true;
+            sound.playSuccess();
+            const finalSec = Math.max(1, Math.round((now - startTime) / 1000));
+            const pInfo = PLAYER_COLORS[winnerIdx];
+            setResult({
+              success: true,
+              title: `${pInfo.emoji} ${pInfo.name} 승리!`,
+              subtitle: `${playerCount}인 대결 완료! (${finalSec}초 기록)`,
+              score: liveZonePcts[winnerIdx] * 3,
+              timeSeconds: finalSec,
+              stars: 3,
+            });
+          }
         }
       }
 
       // === RENDER ===
       ctx.clearRect(0, 0, W, H);
 
-      // Draw webcam background if available, otherwise cute winter cabin scene
       if (cameraStatus === 'ready' && bgVideoRef.current && bgVideoRef.current.readyState >= 2) {
         ctx.save();
         ctx.translate(motionEngine.mirrored ? W : 0, motionEngine.flipY ? H : 0);
@@ -220,7 +228,6 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
         ctx.fillStyle = bg;
         ctx.fillRect(0, 0, W, H);
 
-        // Cozy winter house & snowman revealed underneath
         ctx.font = `${Math.round(Math.min(W, H) * 0.24)}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -244,36 +251,36 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
         }
       }
 
-      // 2-Player divider
-      if (twoPlayer) {
+      // Multi-player vertical dividers & badges (2~4인)
+      if (playerCount > 1) {
+        const sliceW = W / playerCount;
         ctx.save();
-        ctx.strokeStyle = '#ef4444';
-        ctx.lineWidth = 5;
-        ctx.setLineDash([16, 12]);
-        ctx.beginPath();
-        ctx.moveTo(W * 0.5, 0);
-        ctx.lineTo(W * 0.5, H);
-        ctx.stroke();
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
+        ctx.lineWidth = 4;
+        ctx.setLineDash([14, 10]);
+        for (let i = 1; i < playerCount; i++) {
+          ctx.beginPath();
+          ctx.moveTo(sliceW * i, 0);
+          ctx.lineTo(sliceW * i, H);
+          ctx.stroke();
+        }
         ctx.restore();
 
-        // Team badges
-        ctx.save();
-        ctx.font = 'bold 24px Jua, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = 'rgba(37, 99, 235, 0.9)';
-        ctx.beginPath();
-        ctx.roundRect(W * 0.25 - 90, H * 0.14, 180, 44, 22);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.fillText(`🔵 1팀: ${progress.left}%`, W * 0.25, H * 0.14 + 30);
-
-        ctx.fillStyle = 'rgba(220, 38, 38, 0.9)';
-        ctx.beginPath();
-        ctx.roundRect(W * 0.75 - 90, H * 0.14, 180, 44, 22);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.fillText(`🔴 2팀: ${progress.right}%`, W * 0.75, H * 0.14 + 30);
-        ctx.restore();
+        for (let i = 0; i < playerCount; i++) {
+          const pInfo = PLAYER_COLORS[i];
+          const cx = sliceW * (i + 0.5);
+          const badgeW = Math.min(180, sliceW - 20);
+          ctx.save();
+          ctx.fillStyle = pInfo.badge;
+          ctx.beginPath();
+          ctx.roundRect(cx - badgeW / 2, H * 0.16, badgeW, 44, 22);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = `bold ${playerCount >= 4 ? 19 : 23}px Jua, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillText(`${pInfo.emoji} ${pInfo.name}: ${liveZonePcts[i]}%`, cx, H * 0.16 + 30);
+          ctx.restore();
+        }
       }
 
       // Snow puff particles
@@ -300,7 +307,7 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', resize);
     };
-  }, [runKey, twoPlayer, difficulty, cameraStatus, motionEngine]);
+  }, [runKey, playerCount, difficulty, cameraStatus, motionEngine]);
 
   return (
     <div className="game-screen">
@@ -309,8 +316,8 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
       <GameHud
         title="3. 제설 대작전"
         onBack={onBack}
-        scoreLabel="제설률"
-        scoreValue={twoPlayer ? `1팀 ${progress.left}% / 2팀 ${progress.right}%` : `${progress.total}%`}
+        scoreLabel={playerCount === 1 ? '제설률' : `${playerCount}인 대결`}
+        scoreValue={playerCount === 1 ? `${totalPct}%` : zonePcts.map((p, i) => `${i + 1}번 ${p}%`).join(' · ')}
         centerLabel="경과 시간"
         centerValue={`${elapsed}초`}
         sfxEnabled={sfxEnabled}
@@ -323,30 +330,22 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
         onToggleFlipY={onToggleFlipY}
       />
 
-      {/* 1P / 2P Toggle Pill */}
+      {/* 1~4인 인원 선택 바 */}
       <div className="mode-toggle-bar">
-        <button
-          className={`mode-pill ${!twoPlayer ? 'active' : ''}`}
-          onClick={() => {
-            sound.playClick();
-            setTwoPlayer(false);
-            setRunKey((k) => k + 1);
-          }}
-        >
-          <User size={18} />
-          <span>1인 도전</span>
-        </button>
-        <button
-          className={`mode-pill ${twoPlayer ? 'active' : ''}`}
-          onClick={() => {
-            sound.playClick();
-            setTwoPlayer(true);
-            setRunKey((k) => k + 1);
-          }}
-        >
-          <Users size={18} />
-          <span>2인 대결</span>
-        </button>
+        <Users size={18} style={{ color: '#475569', marginLeft: 8 }} />
+        {[1, 2, 3, 4].map((n) => (
+          <button
+            key={n}
+            className={`mode-pill ${playerCount === n ? 'active' : ''}`}
+            onClick={() => {
+              sound.playClick();
+              onChangePlayerCount(n);
+              setRunKey((k) => k + 1);
+            }}
+          >
+            <span>{n}인</span>
+          </button>
+        ))}
       </div>
 
       <canvas

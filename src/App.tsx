@@ -11,6 +11,7 @@ import { sound } from './utils/sound';
 export const App: React.FC = () => {
   const [activeGame, setActiveGame] = useState<GameId>('lobby');
   const [difficulty, setDifficulty] = useState<Difficulty>('normal');
+  const [playerCount, setPlayerCount] = useState<number>(1);
   const [cameraStatus, setCameraStatus] = useState<CameraStatus>('idle');
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [sfxEnabled, setSfxEnabled] = useState(true);
@@ -111,6 +112,8 @@ export const App: React.FC = () => {
     stream,
     cameraStatus,
     difficulty,
+    playerCount,
+    onChangePlayerCount: setPlayerCount,
     onBack: () => setActiveGame('lobby'),
     sfxEnabled,
     bgmEnabled,
@@ -132,6 +135,8 @@ export const App: React.FC = () => {
           onSelectGame={setActiveGame}
           difficulty={difficulty}
           onChangeDifficulty={setDifficulty}
+          playerCount={playerCount}
+          onChangePlayerCount={setPlayerCount}
           cameraStatus={cameraStatus}
           onRequestCamera={requestCamera}
           stream={stream}

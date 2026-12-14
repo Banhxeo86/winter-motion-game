@@ -3,7 +3,7 @@ import { GameHud } from '../components/GameHud';
 import { WebcamPip } from '../components/WebcamPip';
 import { ResultModal } from '../components/ResultModal';
 import { CameraStatus, Difficulty, GameResult } from '../types';
-import { MotionEngine } from '../utils/motionEngine';
+import { MotionEngine, PLAYER_COLORS } from '../utils/motionEngine';
 import { sound } from '../utils/sound';
 
 interface SkiGameProps {
@@ -11,6 +11,7 @@ interface SkiGameProps {
   stream: MediaStream | null;
   cameraStatus: CameraStatus;
   difficulty: Difficulty;
+  playerCount: number;
   onBack: () => void;
   sfxEnabled: boolean;
   bgmEnabled: boolean;
@@ -27,9 +28,9 @@ type ObstacleKind = 'tree' | 'snowman' | 'jump_log' | 'duck_arch';
 interface Obstacle {
   id: number;
   kind: ObstacleKind;
-  laneX: number; // -1 (left) to 1 (right)
+  laneX: number; // -1 (left) to 1 (right) within a player's lane
   z: number; // 1 (horizon) -> 0 (player)
-  hit?: boolean;
+  hitBy: boolean[];
 }
 
 export const SkiGame: React.FC<SkiGameProps> = ({
@@ -37,6 +38,7 @@ export const SkiGame: React.FC<SkiGameProps> = ({
   stream,
   cameraStatus,
   difficulty,
+  playerCount,
   onBack,
   sfxEnabled,
   bgmEnabled,
@@ -57,7 +59,6 @@ export const SkiGame: React.FC<SkiGameProps> = ({
   const goalDistance = difficulty === 'easy' ? 250 : difficulty === 'normal' ? 350 : 480;
   const baseSpeed = difficulty === 'easy' ? 0.36 : difficulty === 'normal' ? 0.48 : 0.6;
 
-  // Input state refs for keyboard/touch fallback
   const keysRef = useRef<{ left: boolean; right: boolean; jump: boolean; duck: boolean }>({
     left: false,
     right: false,
@@ -102,18 +103,21 @@ export const SkiGame: React.FC<SkiGameProps> = ({
     let lastTime = performance.now();
     const startTime = lastTime;
 
-    let playerX = 0; // -1 to 1
-    let jumpTimer = 0; // > 0 means airborne
-    let duckTimer = 0; // > 0 means ducking
-    let invulnTimer = 0;
-    let currentHearts = 5;
+    // Per-player state (1..4 players)
+    const playerX = Array(playerCount).fill(0);
+    const jumpTimer = Array(playerCount).fill(0);
+    const duckTimer = Array(playerCount).fill(0);
+    const invulnTimer = Array(playerCount).fill(0);
+    const playerHearts = Array(playerCount).fill(5);
+    const playerBonus = Array(playerCount).fill(0);
+    const bannerText = Array(playerCount).fill('');
+    const bannerTimer = Array(playerCount).fill(0);
+
     let currentDist = 0;
     let nextObsId = 1;
     let spawnCooldown = 0.8;
     let trackPhase = 0;
     let ended = false;
-    let bannerText = '';
-    let bannerTimer = 0;
 
     const obstacles: Obstacle[] = [];
     const snowflakes = Array.from({ length: 40 }, () => ({
@@ -133,14 +137,14 @@ export const SkiGame: React.FC<SkiGameProps> = ({
     const spawnObstacle = () => {
       const r = Math.random();
       let kind: ObstacleKind = 'tree';
-      let laneX = (Math.random() - 0.5) * 1.6;
-      if (r < 0.25) {
+      let laneX = (Math.random() - 0.5) * 1.5;
+      if (r < 0.26) {
         kind = 'jump_log';
-        laneX = playerX * 0.5 + (Math.random() - 0.5) * 0.4; // center-ish so player gets to jump!
-      } else if (r < 0.48) {
+        laneX = (Math.random() - 0.5) * 0.4;
+      } else if (r < 0.5) {
         kind = 'duck_arch';
-        laneX = playerX * 0.5 + (Math.random() - 0.5) * 0.4;
-      } else if (r < 0.75) {
+        laneX = (Math.random() - 0.5) * 0.4;
+      } else if (r < 0.76) {
         kind = 'snowman';
       }
       obstacles.push({
@@ -148,6 +152,7 @@ export const SkiGame: React.FC<SkiGameProps> = ({
         kind,
         laneX: Math.max(-0.85, Math.min(0.85, laneX)),
         z: 1.0,
+        hitBy: Array(playerCount).fill(false),
       });
     };
 
@@ -157,43 +162,56 @@ export const SkiGame: React.FC<SkiGameProps> = ({
 
       const W = canvas.width;
       const H = canvas.height;
+      const laneW = W / playerCount;
       const horizonY = H * 0.28;
 
-      // Process motion
-      const motion = motionEngine.process();
+      const motion = motionEngine.process(playerCount);
       setMotionIntensity(motion.intensity);
 
       if (!ended) {
-        // Horizontal steering
-        if (cameraStatus === 'ready' && motion.intensity > 0.025) {
-          const target = (motion.x - 0.5) * 2.2;
-          playerX += (Math.max(-0.9, Math.min(0.9, target)) - playerX) * Math.min(1, dt * 8);
-        }
-        if (pointerXRef.current !== null) {
-          const target = (pointerXRef.current - 0.5) * 2.0;
-          playerX += (Math.max(-0.9, Math.min(0.9, target)) - playerX) * Math.min(1, dt * 10);
-        }
-        if (keysRef.current.left) playerX = Math.max(-0.9, playerX - dt * 1.6);
-        if (keysRef.current.right) playerX = Math.min(0.9, playerX + dt * 1.6);
+        for (let p = 0; p < playerCount; p++) {
+          const z = motion.zones[p];
+          if (cameraStatus === 'ready' && z && z.intensity > 0.025) {
+            const target = (z.x - 0.5) * 2.2;
+            playerX[p] += (Math.max(-0.9, Math.min(0.9, target)) - playerX[p]) * Math.min(1, dt * 8);
+          }
 
-        // Jump & Duck triggers
-        if ((motion.jumpTriggered || keysRef.current.jump) && jumpTimer <= 0) {
-          jumpTimer = 0.72;
-          duckTimer = 0;
+          if (z?.jumpTriggered && jumpTimer[p] <= 0) {
+            jumpTimer[p] = 0.72;
+            duckTimer[p] = 0;
+            sound.playJump();
+          }
+          if (z?.duckActive) {
+            if (duckTimer[p] <= 0 && jumpTimer[p] <= 0) sound.playDuck();
+            duckTimer[p] = 0.25;
+          }
+
+          if (jumpTimer[p] > 0) jumpTimer[p] = Math.max(0, jumpTimer[p] - dt);
+          if (duckTimer[p] > 0) duckTimer[p] = Math.max(0, duckTimer[p] - dt);
+          if (invulnTimer[p] > 0) invulnTimer[p] = Math.max(0, invulnTimer[p] - dt);
+          if (bannerTimer[p] > 0) bannerTimer[p] = Math.max(0, bannerTimer[p] - dt);
+        }
+
+        // Pointer / keyboard fallback for player 1 (or lane under pointer)
+        if (pointerXRef.current !== null) {
+          const pIdx = Math.min(playerCount - 1, Math.floor(pointerXRef.current * playerCount));
+          const localPtr = pointerXRef.current * playerCount - pIdx;
+          const target = (localPtr - 0.5) * 2.0;
+          playerX[pIdx] += (Math.max(-0.9, Math.min(0.9, target)) - playerX[pIdx]) * Math.min(1, dt * 10);
+        }
+        if (keysRef.current.left) playerX[0] = Math.max(-0.9, playerX[0] - dt * 1.6);
+        if (keysRef.current.right) playerX[0] = Math.min(0.9, playerX[0] + dt * 1.6);
+        if (keysRef.current.jump && jumpTimer[0] <= 0) {
+          jumpTimer[0] = 0.72;
+          duckTimer[0] = 0;
           sound.playJump();
           keysRef.current.jump = false;
         }
-        if (motion.duckActive || keysRef.current.duck) {
-          if (duckTimer <= 0 && jumpTimer <= 0) sound.playDuck();
-          duckTimer = 0.25;
+        if (keysRef.current.duck) {
+          if (duckTimer[0] <= 0 && jumpTimer[0] <= 0) sound.playDuck();
+          duckTimer[0] = 0.25;
         }
 
-        if (jumpTimer > 0) jumpTimer = Math.max(0, jumpTimer - dt);
-        if (duckTimer > 0) duckTimer = Math.max(0, duckTimer - dt);
-        if (invulnTimer > 0) invulnTimer = Math.max(0, invulnTimer - dt);
-        if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - dt);
-
-        // Progress
         currentDist += dt * (baseSpeed * 42);
         trackPhase += dt * baseSpeed * 12;
         setDistance(Math.floor(currentDist));
@@ -202,64 +220,83 @@ export const SkiGame: React.FC<SkiGameProps> = ({
           ended = true;
           sound.playSuccess();
           const elapsed = Math.round((now - startTime) / 1000);
-          const stars: 1 | 2 | 3 = currentHearts >= 4 ? 3 : currentHearts >= 2 ? 2 : 1;
-          setResult({
-            success: true,
-            title: '결승점 도착! 스키 성공!',
-            subtitle: '멋지게 장애물을 피하고 완주했어요!',
-            score: Math.floor(currentDist) + currentHearts * 50,
-            timeSeconds: elapsed,
-            stars,
-          });
+          if (playerCount === 1) {
+            const stars: 1 | 2 | 3 = playerHearts[0] >= 4 ? 3 : playerHearts[0] >= 2 ? 2 : 1;
+            setResult({
+              success: true,
+              title: '결승점 도착! 스키 성공!',
+              subtitle: '멋지게 장애물을 피하고 완주했어요!',
+              score: Math.floor(currentDist) + playerHearts[0] * 50 + playerBonus[0],
+              timeSeconds: elapsed,
+              stars,
+            });
+          } else {
+            const finalScores = playerHearts.map(
+              (h, i) => Math.floor(currentDist) + h * 50 + playerBonus[i]
+            );
+            let bestIdx = 0;
+            for (let i = 1; i < playerCount; i++) {
+              if (finalScores[i] > finalScores[bestIdx]) bestIdx = i;
+            }
+            const winner = PLAYER_COLORS[bestIdx];
+            setResult({
+              success: true,
+              title: `${winner.emoji} ${winner.name} 스키 우승!`,
+              subtitle: finalScores.map((s, i) => `${i + 1}번 ${s}점`).join(' · '),
+              score: finalScores[bestIdx],
+              timeSeconds: elapsed,
+              stars: 3,
+            });
+          }
         }
 
-        // Spawn obstacles
         spawnCooldown -= dt;
         if (spawnCooldown <= 0) {
           spawnObstacle();
           spawnCooldown = difficulty === 'easy' ? 1.35 : difficulty === 'normal' ? 1.0 : 0.78;
         }
 
-        // Update obstacles
         for (let i = obstacles.length - 1; i >= 0; i--) {
           const obs = obstacles[i];
           obs.z -= dt * baseSpeed;
 
-          // Collision check near player (z between 0.06 and 0.16)
-          if (!obs.hit && obs.z <= 0.15 && obs.z >= 0.04) {
-            const dx = Math.abs(obs.laneX - playerX);
-            const hitRadius = obs.kind === 'jump_log' || obs.kind === 'duck_arch' ? 0.34 : 0.19;
-            if (dx < hitRadius) {
-              const dodgedByJump = obs.kind === 'jump_log' && jumpTimer > 0.05;
-              const dodgedByDuck = obs.kind === 'duck_arch' && duckTimer > 0.02;
+          if (obs.z <= 0.15 && obs.z >= 0.04) {
+            for (let p = 0; p < playerCount; p++) {
+              if (obs.hitBy[p]) continue;
+              const dx = Math.abs(obs.laneX - playerX[p]);
+              const hitRadius = obs.kind === 'jump_log' || obs.kind === 'duck_arch' ? 0.42 : 0.2;
+              if (dx < hitRadius) {
+                const dodgedByJump = obs.kind === 'jump_log' && jumpTimer[p] > 0.05;
+                const dodgedByDuck = obs.kind === 'duck_arch' && duckTimer[p] > 0.02;
 
-              if (dodgedByJump || dodgedByDuck) {
-                obs.hit = true;
-                bannerText = dodgedByJump ? '나이스 점프! +20' : '완벽한 엎드리기! +20';
-                bannerTimer = 0.9;
-                currentDist += 10;
-                sound.playCatch();
-              } else if (invulnTimer <= 0) {
-                obs.hit = true;
-                currentHearts = Math.max(0, currentHearts - 1);
-                setHearts(currentHearts);
-                invulnTimer = 1.2;
-                bannerText = '앗! 부딪혔어요!';
-                bannerTimer = 0.9;
-                sound.playHit();
+                if (dodgedByJump || dodgedByDuck) {
+                  obs.hitBy[p] = true;
+                  playerBonus[p] += 20;
+                  bannerText[p] = dodgedByJump ? '나이스 점프! +20' : '완벽 엎드리기! +20';
+                  bannerTimer[p] = 0.85;
+                  sound.playCatch();
+                } else if (invulnTimer[p] <= 0) {
+                  obs.hitBy[p] = true;
+                  playerHearts[p] = Math.max(0, playerHearts[p] - 1);
+                  if (playerCount === 1) setHearts(playerHearts[0]);
+                  invulnTimer[p] = 1.2;
+                  bannerText[p] = '앗! 부딪혔어요!';
+                  bannerTimer[p] = 0.85;
+                  sound.playHit();
 
-                if (currentHearts <= 0) {
-                  ended = true;
-                  sound.playFail();
-                  const elapsed = Math.round((now - startTime) / 1000);
-                  setResult({
-                    success: false,
-                    title: '아쉬워요! 다시 도전해볼까요?',
-                    subtitle: '장애물을 피해 결승점까지 달려봐요!',
-                    score: Math.floor(currentDist),
-                    timeSeconds: elapsed,
-                    stars: 1,
-                  });
+                  if (playerCount === 1 && playerHearts[0] <= 0) {
+                    ended = true;
+                    sound.playFail();
+                    const elapsed = Math.round((now - startTime) / 1000);
+                    setResult({
+                      success: false,
+                      title: '아쉬워요! 다시 도전해볼까요?',
+                      subtitle: '장애물을 피해 결승점까지 달려봐요!',
+                      score: Math.floor(currentDist),
+                      timeSeconds: elapsed,
+                      stars: 1,
+                    });
+                  }
                 }
               }
             }
@@ -271,233 +308,239 @@ export const SkiGame: React.FC<SkiGameProps> = ({
         }
       }
 
-      // === RENDER ===
-      // Sky
-      const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
-      skyGrad.addColorStop(0, '#7dd3fc');
-      skyGrad.addColorStop(1, '#e0f2fe');
-      ctx.fillStyle = skyGrad;
-      ctx.fillRect(0, 0, W, horizonY);
-
-      // Cute clouds
-      const drawCloud = (cx: number, cy: number, s: number) => {
-        ctx.fillStyle = 'rgba(255,255,255,0.92)';
-        ctx.beginPath();
-        ctx.arc(cx, cy, 26 * s, 0, Math.PI * 2);
-        ctx.arc(cx + 28 * s, cy - 8 * s, 32 * s, 0, Math.PI * 2);
-        ctx.arc(cx + 56 * s, cy, 24 * s, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#64748b';
-        ctx.font = `bold ${Math.round(14 * s)}px sans-serif`;
-        ctx.fillText('^ ^', cx + 18 * s, cy);
-      };
-      drawCloud(W * 0.12, H * 0.1, W / 1100);
-      drawCloud(W * 0.75, H * 0.09, W / 1000);
-
-      // Distant mountains
-      ctx.fillStyle = '#cbd5e1';
-      ctx.beginPath();
-      ctx.moveTo(0, horizonY);
-      ctx.lineTo(W * 0.18, horizonY - H * 0.12);
-      ctx.lineTo(W * 0.38, horizonY);
-      ctx.lineTo(W * 0.58, horizonY - H * 0.14);
-      ctx.lineTo(W * 0.8, horizonY);
-      ctx.lineTo(W, horizonY - H * 0.1);
-      ctx.lineTo(W, horizonY);
-      ctx.closePath();
-      ctx.fill();
-
-      // Snow slope
-      const slopeGrad = ctx.createLinearGradient(0, horizonY, 0, H);
-      slopeGrad.addColorStop(0, '#f8fafc');
-      slopeGrad.addColorStop(1, '#e2e8f0');
-      ctx.fillStyle = slopeGrad;
-      ctx.fillRect(0, horizonY, W, H - horizonY);
-
-      // Perspective ski track lines
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = Math.max(2, W * 0.0025);
-      for (const offset of [-0.35, 0.35]) {
-        ctx.beginPath();
-        ctx.moveTo(W * 0.5 + offset * W * 0.05, horizonY);
-        ctx.quadraticCurveTo(
-          W * 0.5 + Math.sin(trackPhase * 0.3) * W * 0.04 + offset * W * 0.22,
-          horizonY + (H - horizonY) * 0.5,
-          W * 0.5 + offset * W * 0.45,
-          H
-        );
-        ctx.stroke();
-      }
-
-      // Sort obstacles far to near
+      // === RENDER EACH PLAYER'S SLICE (1..4) ===
       const sorted = [...obstacles].sort((a, b) => b.z - a.z);
-      let activePrompt: { kind: ObstacleKind; x: number; y: number } | null = null;
+      const activePromptObs = sorted.find(
+        (obs) => (obs.kind === 'jump_log' || obs.kind === 'duck_arch') && obs.z < 0.72 && obs.z > 0.14
+      );
 
-      for (const obs of sorted) {
-        const p = 1 - obs.z; // 0 at horizon, 1 at bottom
-        const scale = 0.2 + p * 1.15;
-        const screenY = horizonY + Math.pow(p, 1.35) * (H - horizonY) * 0.92;
-        const spread = 0.12 + p * 0.42;
-        const screenX = W * 0.5 + obs.laneX * W * spread;
-
-        if ((obs.kind === 'jump_log' || obs.kind === 'duck_arch') && obs.z < 0.72 && obs.z > 0.14) {
-          activePrompt = { kind: obs.kind, x: screenX, y: screenY };
-        }
+      for (let p = 0; p < playerCount; p++) {
+        const sliceX = laneW * p;
+        const centerX = sliceX + laneW * 0.5;
+        const pInfo = PLAYER_COLORS[p];
 
         ctx.save();
-        ctx.translate(screenX, screenY);
-        ctx.scale(scale, scale);
+        ctx.beginPath();
+        ctx.rect(sliceX, 0, laneW, H);
+        ctx.clip();
 
-        if (obs.kind === 'tree') {
-          // Pine tree
-          ctx.fillStyle = '#78350f';
-          ctx.fillRect(-8, -10, 16, 22);
-          ctx.fillStyle = '#16a34a';
+        // Sky
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
+        skyGrad.addColorStop(0, '#7dd3fc');
+        skyGrad.addColorStop(1, '#e0f2fe');
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(sliceX, 0, laneW, horizonY);
+
+        // Mountains
+        ctx.fillStyle = '#cbd5e1';
+        ctx.beginPath();
+        ctx.moveTo(sliceX, horizonY);
+        ctx.lineTo(sliceX + laneW * 0.25, horizonY - H * 0.11);
+        ctx.lineTo(sliceX + laneW * 0.55, horizonY);
+        ctx.lineTo(sliceX + laneW * 0.8, horizonY - H * 0.12);
+        ctx.lineTo(sliceX + laneW, horizonY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Snow slope
+        const slopeGrad = ctx.createLinearGradient(0, horizonY, 0, H);
+        slopeGrad.addColorStop(0, '#f8fafc');
+        slopeGrad.addColorStop(1, '#e2e8f0');
+        ctx.fillStyle = slopeGrad;
+        ctx.fillRect(sliceX, horizonY, laneW, H - horizonY);
+
+        // Track lines
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = Math.max(2, laneW * 0.004);
+        for (const offset of [-0.35, 0.35]) {
           ctx.beginPath();
-          ctx.moveTo(0, -95);
-          ctx.lineTo(-38, -28);
-          ctx.lineTo(38, -28);
-          ctx.closePath();
-          ctx.fill();
-          ctx.fillStyle = '#22c55e';
-          ctx.beginPath();
-          ctx.moveTo(0, -115);
-          ctx.lineTo(-28, -58);
-          ctx.lineTo(28, -58);
-          ctx.closePath();
-          ctx.fill();
-        } else if (obs.kind === 'snowman') {
-          ctx.fillStyle = '#ffffff';
-          ctx.strokeStyle = '#94a3b8';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(0, -18, 24, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.moveTo(centerX + offset * laneW * 0.06, horizonY);
+          ctx.quadraticCurveTo(
+            centerX + Math.sin(trackPhase * 0.3) * laneW * 0.04 + offset * laneW * 0.24,
+            horizonY + (H - horizonY) * 0.5,
+            centerX + offset * laneW * 0.46,
+            H
+          );
           ctx.stroke();
+        }
+
+        // Obstacles in this slice
+        const sliceScaleBase = Math.min(1, laneW / 600);
+        for (const obs of sorted) {
+          const prog = 1 - obs.z;
+          const scale = (0.2 + prog * 1.15) * (0.55 + sliceScaleBase * 0.45);
+          const screenY = horizonY + Math.pow(prog, 1.35) * (H - horizonY) * 0.92;
+          const spread = 0.12 + prog * 0.4;
+          const screenX = centerX + obs.laneX * laneW * spread;
+
+          ctx.save();
+          ctx.translate(screenX, screenY);
+          ctx.scale(scale, scale);
+
+          if (obs.kind === 'tree') {
+            ctx.fillStyle = '#78350f';
+            ctx.fillRect(-8, -10, 16, 22);
+            ctx.fillStyle = '#16a34a';
+            ctx.beginPath();
+            ctx.moveTo(0, -95);
+            ctx.lineTo(-38, -28);
+            ctx.lineTo(38, -28);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = '#22c55e';
+            ctx.beginPath();
+            ctx.moveTo(0, -115);
+            ctx.lineTo(-28, -58);
+            ctx.lineTo(28, -58);
+            ctx.closePath();
+            ctx.fill();
+          } else if (obs.kind === 'snowman') {
+            ctx.fillStyle = '#ffffff';
+            ctx.strokeStyle = '#94a3b8';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(0, -18, 24, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(0, -52, 17, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#ef4444';
+            ctx.fillRect(-16, -38, 32, 7);
+          } else if (obs.kind === 'jump_log') {
+            ctx.fillStyle = '#92400e';
+            ctx.strokeStyle = '#451a03';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.roundRect(-80, -26, 160, 26, 12);
+            ctx.fill();
+            ctx.stroke();
+          } else if (obs.kind === 'duck_arch') {
+            ctx.fillStyle = '#78350f';
+            ctx.fillRect(-90, -135, 14, 135);
+            ctx.fillRect(76, -135, 14, 135);
+            ctx.fillStyle = '#38bdf8';
+            ctx.strokeStyle = '#0284c7';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.roundRect(-95, -145, 190, 44, 14);
+            ctx.fill();
+            ctx.stroke();
+          }
+
+          ctx.restore();
+        }
+
+        // Player Skier
+        const px = centerX + playerX[p] * laneW * 0.36;
+        const py = H * 0.82;
+        const jumpOffset = jumpTimer[p] > 0 ? Math.sin((jumpTimer[p] / 0.72) * Math.PI) * H * 0.16 : 0;
+        const isDuck = duckTimer[p] > 0;
+        const blink = invulnTimer[p] > 0 && Math.floor(invulnTimer[p] * 12) % 2 === 0;
+
+        if (!blink) {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
           ctx.beginPath();
-          ctx.arc(0, -52, 17, 0, Math.PI * 2);
+          ctx.ellipse(px, py + 24, 30 - jumpOffset * 0.08, 9, 0, 0, Math.PI * 2);
           ctx.fill();
-          ctx.stroke();
-          // Carrot nose & eyes
-          ctx.fillStyle = '#0f172a';
+
+          ctx.save();
+          ctx.translate(px, py - jumpOffset);
+          const charScale = Math.min(W / 1100, laneW / 320) * 1.05;
+          ctx.scale(charScale, isDuck ? charScale * 0.62 : charScale);
+
+          ctx.fillStyle = '#0284c7';
           ctx.beginPath();
-          ctx.arc(-6, -55, 2.5, 0, Math.PI * 2);
-          ctx.arc(6, -55, 2.5, 0, Math.PI * 2);
+          ctx.roundRect(-26, 6, 14, 38, 6);
+          ctx.roundRect(12, 6, 14, 38, 6);
           ctx.fill();
-          ctx.fillStyle = '#f97316';
-          ctx.beginPath();
-          ctx.moveTo(0, -51);
-          ctx.lineTo(14, -48);
-          ctx.lineTo(0, -45);
-          ctx.fill();
-          // Scarf
-          ctx.fillStyle = '#ef4444';
-          ctx.fillRect(-16, -38, 32, 7);
-        } else if (obs.kind === 'jump_log') {
-          // Low wooden log barrier
-          ctx.fillStyle = '#92400e';
-          ctx.strokeStyle = '#451a03';
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.roundRect(-85, -26, 170, 26, 12);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = '#fef3c7';
-          ctx.font = 'bold 16px Jua, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText('점프 장애물!', 0, -8);
-        } else if (obs.kind === 'duck_arch') {
-          // Overhead branch / arch
-          ctx.fillStyle = '#78350f';
-          ctx.fillRect(-95, -135, 16, 135);
-          ctx.fillRect(79, -135, 16, 135);
-          ctx.fillStyle = '#38bdf8';
-          ctx.strokeStyle = '#0284c7';
+
+          ctx.strokeStyle = '#475569';
           ctx.lineWidth = 4;
           ctx.beginPath();
-          ctx.roundRect(-100, -145, 200, 48, 14);
+          ctx.moveTo(-30, -15);
+          ctx.lineTo(-44, 28);
+          ctx.moveTo(30, -15);
+          ctx.lineTo(44, 28);
+          ctx.stroke();
+
+          ctx.fillStyle = playerCount > 1 ? pInfo.primary : '#38bdf8';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.roundRect(-28, -32, 56, 46, 18);
           ctx.fill();
           ctx.stroke();
+
+          ctx.fillStyle = '#d97706';
+          ctx.beginPath();
+          ctx.arc(-18, -68, 10, 0, Math.PI * 2);
+          ctx.arc(18, -68, 10, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(0, -52, 24, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = playerCount > 1 ? pInfo.primary : '#ef4444';
+          ctx.beginPath();
+          ctx.arc(0, -58, 22, Math.PI, 0);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(0, -82, 8, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.restore();
+        }
+
+        // Player header badge in multi-player
+        if (playerCount > 1) {
+          const badgeW = Math.min(160, laneW - 14);
+          ctx.fillStyle = pInfo.badge;
+          ctx.beginPath();
+          ctx.roundRect(centerX - badgeW / 2, H * 0.13, badgeW, 38, 19);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = `bold ${playerCount >= 4 ? 16 : 19}px Jua, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillText(`${pInfo.emoji} ${pInfo.name} ♥${playerHearts[p]}`, centerX, H * 0.13 + 25);
+        }
+
+        // Feedback banner per lane
+        if (bannerTimer[p] > 0 && bannerText[p]) {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+          ctx.beginPath();
+          ctx.roundRect(centerX - 110, H * 0.22, 220, 42, 21);
+          ctx.fill();
           ctx.fillStyle = '#ffffff';
           ctx.font = 'bold 20px Jua, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText('엎드려 통과!', 0, -114);
+          ctx.textBaseline = 'middle';
+          ctx.fillText(bannerText[p], centerX, H * 0.22 + 21);
         }
 
         ctx.restore();
       }
 
-      // Draw Player (Cute Bear Skier from behind)
-      const px = W * 0.5 + playerX * W * 0.36;
-      const py = H * 0.82;
-      const jumpOffset = jumpTimer > 0 ? Math.sin((jumpTimer / 0.72) * Math.PI) * H * 0.16 : 0;
-      const isDuck = duckTimer > 0;
-      const blink = invulnTimer > 0 && Math.floor(invulnTimer * 12) % 2 === 0;
-
-      if (!blink) {
-        // Shadow
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
-        ctx.beginPath();
-        ctx.ellipse(px, py + 24, 34 - jumpOffset * 0.08, 10, 0, 0, Math.PI * 2);
-        ctx.fill();
-
+      // Vertical dividers between lanes
+      if (playerCount > 1) {
         ctx.save();
-        ctx.translate(px, py - jumpOffset);
-        const charScale = (W / 1100) * 1.1;
-        ctx.scale(charScale, isDuck ? charScale * 0.62 : charScale);
-
-        // Skis
-        ctx.fillStyle = '#0284c7';
-        ctx.beginPath();
-        ctx.roundRect(-26, 6, 14, 38, 6);
-        ctx.roundRect(12, 6, 14, 38, 6);
-        ctx.fill();
-
-        // Ski poles
-        ctx.strokeStyle = '#475569';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
         ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.moveTo(-30, -15);
-        ctx.lineTo(-44, 28);
-        ctx.moveTo(30, -15);
-        ctx.lineTo(44, 28);
-        ctx.stroke();
-
-        // Bear jacket
-        ctx.fillStyle = '#38bdf8';
-        ctx.strokeStyle = '#0369a1';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.roundRect(-28, -32, 56, 46, 18);
-        ctx.fill();
-        ctx.stroke();
-
-        // Bear head + ears
-        ctx.fillStyle = '#d97706';
-        ctx.beginPath();
-        ctx.arc(-18, -68, 10, 0, Math.PI * 2);
-        ctx.arc(18, -68, 10, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(0, -52, 24, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Winter beanie
-        ctx.fillStyle = '#ef4444';
-        ctx.beginPath();
-        ctx.arc(0, -58, 22, Math.PI, 0);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(0, -82, 8, 0, Math.PI * 2);
-        ctx.fill();
-
+        ctx.setLineDash([12, 10]);
+        for (let i = 1; i < playerCount; i++) {
+          ctx.beginPath();
+          ctx.moveTo(laneW * i, 0);
+          ctx.lineTo(laneW * i, H);
+          ctx.stroke();
+        }
         ctx.restore();
       }
 
-      // Big Arrow Prompt for Jump / Duck (like in the reference video!)
-      if (activePrompt && !ended) {
-        const isJump = activePrompt.kind === 'jump_log';
+      // Global Jump / Duck Arrow Prompt
+      if (activePromptObs && !ended) {
+        const isJump = activePromptObs.kind === 'jump_log';
         ctx.save();
         ctx.translate(W * 0.5, H * 0.42);
         ctx.fillStyle = isJump ? 'rgba(236, 72, 153, 0.92)' : 'rgba(14, 165, 233, 0.92)';
@@ -505,49 +548,34 @@ export const SkiGame: React.FC<SkiGameProps> = ({
         ctx.lineWidth = 6;
         ctx.beginPath();
         if (isJump) {
-          ctx.moveTo(0, -68);
-          ctx.lineTo(52, -14);
-          ctx.lineTo(24, -14);
-          ctx.lineTo(24, 52);
-          ctx.lineTo(-24, 52);
-          ctx.lineTo(-24, -14);
-          ctx.lineTo(-52, -14);
+          ctx.moveTo(0, -64);
+          ctx.lineTo(48, -12);
+          ctx.lineTo(22, -12);
+          ctx.lineTo(22, 48);
+          ctx.lineTo(-22, 48);
+          ctx.lineTo(-22, -12);
+          ctx.lineTo(-48, -12);
         } else {
-          ctx.moveTo(0, 68);
-          ctx.lineTo(52, 14);
-          ctx.lineTo(24, 14);
-          ctx.lineTo(24, -52);
-          ctx.lineTo(-24, -52);
-          ctx.lineTo(-24, 14);
-          ctx.lineTo(-52, 14);
+          ctx.moveTo(0, 64);
+          ctx.lineTo(48, 12);
+          ctx.lineTo(22, 12);
+          ctx.lineTo(22, -48);
+          ctx.lineTo(-22, -48);
+          ctx.lineTo(-22, 12);
+          ctx.lineTo(-48, 12);
         }
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
 
         ctx.fillStyle = '#ffffff';
-        ctx.font = `bold ${Math.round(W * 0.024)}px Jua, sans-serif`;
+        ctx.font = `bold ${Math.round(W * 0.022)}px Jua, sans-serif`;
         ctx.textAlign = 'center';
         ctx.fillText(isJump ? '점프!' : '엎드려!', 0, isJump ? 18 : -6);
         ctx.restore();
       }
 
-      // Feedback banner
-      if (bannerTimer > 0 && bannerText) {
-        ctx.save();
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
-        ctx.beginPath();
-        ctx.roundRect(W * 0.5 - 150, H * 0.16, 300, 52, 26);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 26px Jua, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(bannerText, W * 0.5, H * 0.16 + 26);
-        ctx.restore();
-      }
-
-      // Falling snow
+      // Snowflakes
       ctx.fillStyle = 'rgba(255,255,255,0.85)';
       for (const sf of snowflakes) {
         sf.y = (sf.y + sf.s * dt) % 1;
@@ -564,7 +592,7 @@ export const SkiGame: React.FC<SkiGameProps> = ({
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', resize);
     };
-  }, [runKey, difficulty, cameraStatus, motionEngine, baseSpeed, goalDistance]);
+  }, [runKey, playerCount, difficulty, cameraStatus, motionEngine, baseSpeed, goalDistance]);
 
   return (
     <div className="game-screen">
@@ -573,7 +601,7 @@ export const SkiGame: React.FC<SkiGameProps> = ({
         onBack={onBack}
         scoreLabel="이동 거리"
         scoreValue={`${distance} / ${goalDistance}m`}
-        hearts={hearts}
+        hearts={playerCount === 1 ? hearts : undefined}
         sfxEnabled={sfxEnabled}
         bgmEnabled={bgmEnabled}
         onToggleSfx={onToggleSfx}
@@ -612,8 +640,9 @@ export const SkiGame: React.FC<SkiGameProps> = ({
         cameraStatus={cameraStatus}
         mirrored={mirrorX}
         flipY={flipY}
+        playerCount={playerCount}
         motionIntensity={motionIntensity}
-        label="좌우·점프·엎드려 감지"
+        label={playerCount > 1 ? `${playerCount}인 영역 분할 감지` : '좌우·점프·엎드려 감지'}
       />
 
       {result && (

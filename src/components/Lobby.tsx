@@ -18,6 +18,8 @@ interface LobbyProps {
   onSelectGame: (id: GameId) => void;
   difficulty: Difficulty;
   onChangeDifficulty: (d: Difficulty) => void;
+  playerCount: number;
+  onChangePlayerCount: (n: number) => void;
   cameraStatus: CameraStatus;
   onRequestCamera: () => void;
   stream: MediaStream | null;
@@ -89,6 +91,8 @@ export const Lobby: React.FC<LobbyProps> = ({
   onSelectGame,
   difficulty,
   onChangeDifficulty,
+  playerCount,
+  onChangePlayerCount,
   cameraStatus,
   onRequestCamera,
   stream,
@@ -213,6 +217,23 @@ export const Lobby: React.FC<LobbyProps> = ({
               </span>
             </button>
           )}
+        </div>
+
+        {/* Player Count (1~4인 영역 분할) */}
+        <div className="footer-group difficulty-group">
+          <span className="footer-label">인원</span>
+          {[1, 2, 3, 4].map((n) => (
+            <button
+              key={n}
+              className={`diff-btn ${playerCount === n ? 'active' : ''}`}
+              onClick={() => {
+                sound.playClick();
+                onChangePlayerCount(n);
+              }}
+            >
+              {n}인
+            </button>
+          ))}
         </div>
 
         {/* Difficulty */}

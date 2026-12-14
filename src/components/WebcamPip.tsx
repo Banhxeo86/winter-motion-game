@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { CameraOff } from 'lucide-react';
 import { CameraStatus } from '../types';
+import { PLAYER_COLORS } from '../utils/motionEngine';
 
 interface WebcamPipProps {
   stream: MediaStream | null;
@@ -9,6 +10,7 @@ interface WebcamPipProps {
   flipY?: boolean;
   motionIntensity?: number;
   label?: string;
+  playerCount?: number;
 }
 
 export const WebcamPip: React.FC<WebcamPipProps> = ({
@@ -18,6 +20,7 @@ export const WebcamPip: React.FC<WebcamPipProps> = ({
   flipY = false,
   motionIntensity = 0,
   label,
+  playerCount = 1,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -39,6 +42,22 @@ export const WebcamPip: React.FC<WebcamPipProps> = ({
             className="webcam-pip-video"
             style={{ transform: `scale(${mirrored ? -1 : 1}, ${flipY ? -1 : 1})` }}
           />
+          {/* Zone divider overlay for 2~4 players */}
+          {playerCount > 1 && (
+            <div className="webcam-pip-zones" aria-hidden="true">
+              {Array.from({ length: playerCount }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="webcam-pip-zone"
+                  style={{ borderRight: idx < playerCount - 1 ? '1.5px dashed rgba(255,255,255,0.85)' : 'none' }}
+                >
+                  <span style={{ backgroundColor: PLAYER_COLORS[idx].badge }}>
+                    {idx + 1}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="webcam-pip-badge">
             <span
               className="motion-dot"
