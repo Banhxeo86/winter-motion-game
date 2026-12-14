@@ -176,9 +176,10 @@ export const FishGame: React.FC<FishGameProps> = ({
         // Per-player steering
         for (let p = 0; p < playerCount; p++) {
           const z = motion.zones[p];
-          if (cameraStatus === 'ready' && z && z.intensity > 0.025) {
-            const target = Math.max(0.12, Math.min(0.88, z.x));
-            bearLocalX[p] += (target - bearLocalX[p]) * Math.min(1, dt * 8);
+          if (cameraStatus === 'ready' && z && (z.detected || z.intensity > 0.025)) {
+            const target = Math.max(0.1, Math.min(0.9, z.x));
+            const resp = motion.mode === 'ai' ? 13 : 8;
+            bearLocalX[p] += (target - bearLocalX[p]) * Math.min(1, dt * resp);
           }
         }
         // Keyboard / pointer fallback controls player 1 (or lane under pointer)

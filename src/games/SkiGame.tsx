@@ -171,9 +171,10 @@ export const SkiGame: React.FC<SkiGameProps> = ({
       if (!ended) {
         for (let p = 0; p < playerCount; p++) {
           const z = motion.zones[p];
-          if (cameraStatus === 'ready' && z && z.intensity > 0.025) {
-            const target = (z.x - 0.5) * 2.2;
-            playerX[p] += (Math.max(-0.9, Math.min(0.9, target)) - playerX[p]) * Math.min(1, dt * 8);
+          if (cameraStatus === 'ready' && z && (z.detected || z.intensity > 0.025)) {
+            const target = (z.x - 0.5) * 2.1;
+            const resp = motion.mode === 'ai' ? 12 : 8;
+            playerX[p] += (Math.max(-0.9, Math.min(0.9, target)) - playerX[p]) * Math.min(1, dt * resp);
           }
 
           if (z?.jumpTriggered && jumpTimer[p] <= 0) {

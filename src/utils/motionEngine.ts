@@ -1,37 +1,49 @@
-// Real-time Webcam Motion Detection Engine (Frame Differencing + Centroid + Grid + Multi-Player Zones)
-// Works 100% offline with zero external ML model downloads for instant smartboard response.
+// Hybrid Precision AI Pose + Frame-Differencing Motion Engine
+// Primary: MediaPipe PoseLandmarker (up to 4 simultaneous players, exact body center, jump, crouch, and hand coordinates)
+// Fallback: Offline frame-differencing while AI loads or if network blocks CDN.
+
+import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
+
+export interface Point2D {
+  x: number;
+  y: number;
+}
 
 export interface ZoneMotion {
-  /** Normalized horizontal center of motion WITHIN this zone (0 = zone left, 1 = zone right) */
+  /** True when AI PoseLandmarker is actively locked onto a person in this zone */
+  detected: boolean;
+  /** Normalized horizontal center of body WITHIN this zone (0 = zone left, 1 = zone right) */
   x: number;
-  /** Normalized vertical center of motion (0 = top, 1 = bottom) */
+  /** Normalized vertical shoulder/body height (0 = top, 1 = bottom) */
   y: number;
-  /** Motion intensity in this zone (0..1) */
+  /** Motion/activity intensity in this zone (0..1) */
   intensity: number;
-  /** True when a sudden upward motion burst is detected in this zone */
+  /** True on jump (or raising both hands high) */
   jumpTriggered: boolean;
-  /** True when crouching/lower-body motion is detected in this zone */
+  /** True while crouching/ducking below standing baseline */
   duckActive: boolean;
+  /** Exact normalized screen coordinates (0..1) of this player's hands */
+  hands: Point2D[];
+  /** Key skeleton points (normalized 0..1 screen coords) for visual feedback */
+  skeleton: Point2D[];
 }
 
 export interface MotionFrame {
-  /** Normalized horizontal center of motion (0 = left, 1 = right), smoothed */
+  mode: 'ai' | 'fallback';
   x: number;
-  /** Normalized vertical center of motion (0 = top, 1 = bottom), smoothed */
   y: number;
-  /** Overall motion intensity (0..1) */
   intensity: number;
-  /** True when a sudden upward/upper-body motion burst is detected */
   jumpTriggered: boolean;
-  /** True when body/motion is concentrated in lower region or sudden drop */
   duckActive: boolean;
-  /** Grid of motion intensities (cols x rows), values 0..1 */
   grid: Float32Array;
   cols: number;
   rows: number;
-  /** Per-player vertical zone motion (length = requested zoneCount, 1..4) */
   zones: ZoneMotion[];
+  /** All detected hands across all players (normalized 0..1 screen coords) */
+  allHands: { x: number; y: number; zoneIdx: number }[];
 }
+
+export type PoseStatus = 'loading' | 'ready' | 'fallback';
 
 export const PLAYER_COLORS = [
   { name: '1번', emoji: '🔵', primary: '#2563eb', light: '#dbeafe', badge: 'rgba(37, 99, 235, 0.9)' },
@@ -51,24 +63,36 @@ export class MotionEngine {
   public readonly rows = 18;
   private grid: Float32Array;
 
+  // MediaPipe PoseLandmarker
+  private landmarker: PoseLandmarker | null = null;
+  public poseStatus: PoseStatus = 'loading';
+  private onStatusChange?: (status: PoseStatus) => void;
+  private lastVideoTime = -1;
+  private lastPoseResult: ReturnType<PoseLandmarker['detectForVideo']> | null = null;
+
+  // Smoothed state
   private smoothX = 0.5;
   private smoothY = 0.5;
   private prevSmoothY = 0.5;
   private prevTopIntensity = 0;
   private lastJumpTime = 0;
 
-  // Per-zone state (supports up to 4 simultaneous players)
+  // Per-zone state (up to 4 simultaneous players)
   private zSmoothX = [0.5, 0.5, 0.5, 0.5];
   private zSmoothY = [0.5, 0.5, 0.5, 0.5];
+  private zBaselineY = [0.45, 0.45, 0.45, 0.45];
+  private zBaselineInit = [false, false, false, false];
+  private zPrevJumping = [false, false, false, false];
   private zPrevSmoothY = [0.5, 0.5, 0.5, 0.5];
   private zPrevTop = [0, 0, 0, 0];
   private zLastJump = [0, 0, 0, 0];
 
-  public sensitivity = 28; // Pixel diff threshold (lower = more sensitive)
+  public sensitivity = 28;
   public mirrored = false;
   public flipY = false;
 
-  constructor() {
+  constructor(onStatusChange?: (status: PoseStatus) => void) {
+    this.onStatusChange = onStatusChange;
     this.canvas = document.createElement('canvas');
     this.canvas.width = this.width;
     this.canvas.height = this.height;
@@ -76,11 +100,49 @@ export class MotionEngine {
     if (!context) throw new Error('Could not create 2D context for MotionEngine');
     this.ctx = context;
     this.grid = new Float32Array(this.cols * this.rows);
+
+    this.initPoseLandmarker();
+  }
+
+  private async initPoseLandmarker() {
+    try {
+      const vision = await FilesetResolver.forVisionTasks(
+        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/wasm'
+      );
+      const modelUrl =
+        'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+      try {
+        this.landmarker = await PoseLandmarker.createFromOptions(vision, {
+          baseOptions: { modelAssetPath: modelUrl, delegate: 'GPU' },
+          runningMode: 'VIDEO',
+          numPoses: 4,
+          minPoseDetectionConfidence: 0.45,
+          minPosePresenceConfidence: 0.45,
+          minTrackingConfidence: 0.45,
+        });
+      } catch {
+        // Fallback to CPU delegate if WebGL/GPU fails on older smartboard OPS
+        this.landmarker = await PoseLandmarker.createFromOptions(vision, {
+          baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
+          runningMode: 'VIDEO',
+          numPoses: 4,
+          minPoseDetectionConfidence: 0.45,
+          minPosePresenceConfidence: 0.45,
+          minTrackingConfidence: 0.45,
+        });
+      }
+      this.poseStatus = 'ready';
+      this.onStatusChange?.('ready');
+    } catch {
+      this.poseStatus = 'fallback';
+      this.onStatusChange?.('fallback');
+    }
   }
 
   attachVideo(video: HTMLVideoElement | null) {
     this.video = video;
     this.prevData = null;
+    this.lastVideoTime = -1;
   }
 
   reset() {
@@ -90,23 +152,37 @@ export class MotionEngine {
     this.prevSmoothY = 0.5;
     this.zSmoothX.fill(0.5);
     this.zSmoothY.fill(0.5);
+    this.zBaselineInit.fill(false);
+    this.zPrevJumping.fill(false);
     this.zPrevSmoothY.fill(0.5);
     this.zPrevTop.fill(0);
     this.zLastJump.fill(0);
     this.grid.fill(0);
   }
 
+  private mapX(nx: number): number {
+    return this.mirrored ? 1 - nx : nx;
+  }
+
+  private mapY(ny: number): number {
+    return this.flipY ? 1 - ny : ny;
+  }
+
   process(zoneCount = 1): MotionFrame {
     const count = Math.max(1, Math.min(4, zoneCount));
     const emptyZones: ZoneMotion[] = Array.from({ length: count }, (_, i) => ({
+      detected: false,
       x: this.zSmoothX[i],
       y: this.zSmoothY[i],
       intensity: 0,
       jumpTriggered: false,
       duckActive: false,
+      hands: [],
+      skeleton: [],
     }));
 
     const empty: MotionFrame = {
+      mode: this.landmarker ? 'ai' : 'fallback',
       x: this.smoothX,
       y: this.smoothY,
       intensity: 0,
@@ -116,12 +192,14 @@ export class MotionEngine {
       cols: this.cols,
       rows: this.rows,
       zones: emptyZones,
+      allHands: [],
     };
 
     if (!this.video || this.video.readyState < 2 || this.video.videoWidth === 0) {
       return empty;
     }
 
+    // Always update lightweight frame-differencing grid (great for SnowClear body sweep + fallback)
     this.ctx.save();
     this.ctx.translate(this.mirrored ? this.width : 0, this.flipY ? this.height : 0);
     this.ctx.scale(this.mirrored ? -1 : 1, this.flipY ? -1 : 1);
@@ -189,8 +267,144 @@ export class MotionEngine {
     this.prevData.set(frame);
 
     const totalPixels = this.width * this.height;
-    const intensity = Math.min(1, activePixels / (totalPixels * 0.25));
+    const rawIntensity = Math.min(1, activePixels / (totalPixels * 0.25));
+    const now = performance.now();
 
+    // === PRIMARY: AI POSE LANDMARKER (Pinpoint body + hand tracking) ===
+    if (this.landmarker) {
+      if (this.video.currentTime !== this.lastVideoTime) {
+        this.lastVideoTime = this.video.currentTime;
+        try {
+          this.lastPoseResult = this.landmarker.detectForVideo(this.video, now);
+        } catch {
+          // Ignore transient video timestamp errors
+        }
+      }
+
+      const poses = this.lastPoseResult?.landmarks || [];
+      const zones: ZoneMotion[] = Array.from({ length: count }, (_, i) => ({
+        detected: false,
+        x: this.zSmoothX[i],
+        y: this.zSmoothY[i],
+        intensity: Math.min(1, zActive[i] / ((totalPixels / count) * 0.25)),
+        jumpTriggered: false,
+        duckActive: false,
+        hands: [],
+        skeleton: [],
+      }));
+      const allHands: { x: number; y: number; zoneIdx: number }[] = [];
+
+      for (const lm of poses) {
+        if (!lm || lm.length < 25) continue;
+        const nose = lm[0];
+        const lShoulder = lm[11];
+        const rShoulder = lm[12];
+        const lWrist = lm[15];
+        const rWrist = lm[16];
+        const lIndex = lm[19];
+        const rIndex = lm[20];
+
+        const centerX = this.mapX((lShoulder.x + rShoulder.x) * 0.5);
+        const shoulderY = this.mapY((lShoulder.y + rShoulder.y) * 0.5);
+        const noseY = this.mapY(nose.y);
+
+        const clampedX = Math.max(0.001, Math.min(0.999, centerX));
+        const zi = Math.min(count - 1, Math.floor(clampedX * count));
+        const localX = Math.max(0, Math.min(1, clampedX * count - zi));
+
+        // Fast, jitter-free EMA smoothing
+        this.zSmoothX[zi] = this.zSmoothX[zi] * 0.52 + localX * 0.48;
+        this.zSmoothY[zi] = this.zSmoothY[zi] * 0.55 + shoulderY * 0.45;
+
+        // Adaptive standing baseline calibration per player
+        if (!this.zBaselineInit[zi]) {
+          this.zBaselineY[zi] = shoulderY;
+          this.zBaselineInit[zi] = true;
+        } else {
+          const diffFromBase = shoulderY - this.zBaselineY[zi];
+          // Slowly track gradual posture shifts when standing normally
+          if (Math.abs(diffFromBase) < 0.06) {
+            this.zBaselineY[zi] = this.zBaselineY[zi] * 0.985 + shoulderY * 0.015;
+          }
+        }
+
+        // Exact hand coordinates (prefer index finger if visible, else wrist)
+        const hands: Point2D[] = [];
+        const addHand = (pt: typeof lWrist) => {
+          if (pt && (pt.visibility ?? 1) > 0.35) {
+            const hx = Math.max(0, Math.min(1, this.mapX(pt.x)));
+            const hy = Math.max(0, Math.min(1, this.mapY(pt.y)));
+            hands.push({ x: hx, y: hy });
+            allHands.push({ x: hx, y: hy, zoneIdx: zi });
+            // Boost motion grid around hands so SnowClear & Snowball respond crisply
+            const gx = Math.min(this.cols - 1, Math.floor(hx * this.cols));
+            const gy = Math.min(this.rows - 1, Math.floor(hy * this.rows));
+            for (let dy = -1; dy <= 1; dy++) {
+              for (let dx = -1; dx <= 1; dx++) {
+                const nx = gx + dx;
+                const ny = gy + dy;
+                if (nx >= 0 && nx < this.cols && ny >= 0 && ny < this.rows) {
+                  this.grid[ny * this.cols + nx] = Math.max(this.grid[ny * this.cols + nx], 0.85);
+                }
+              }
+            }
+          }
+        };
+        addHand((lIndex?.visibility ?? 0) > 0.4 ? lIndex : lWrist);
+        addHand((rIndex?.visibility ?? 0) > 0.4 ? rIndex : rWrist);
+
+        // Jump: shoulders rise clearly above baseline OR both hands raised above head
+        const lwY = this.mapY(lWrist.y);
+        const rwY = this.mapY(rWrist.y);
+        const bothHandsUp =
+          (lWrist.visibility ?? 1) > 0.4 &&
+          (rWrist.visibility ?? 1) > 0.4 &&
+          lwY < noseY - 0.04 &&
+          rwY < noseY - 0.04;
+        const bodyJumped = this.zSmoothY[zi] < this.zBaselineY[zi] - 0.055;
+        const isJumpingNow = bodyJumped || bothHandsUp;
+        const jumpTriggered =
+          isJumpingNow && !this.zPrevJumping[zi] && now - this.zLastJump[zi] > 550;
+        if (jumpTriggered) this.zLastJump[zi] = now;
+        this.zPrevJumping[zi] = isJumpingNow;
+
+        // Duck: shoulders drop clearly below standing baseline
+        const duckActive = this.zSmoothY[zi] > this.zBaselineY[zi] + 0.075;
+
+        const keyIndices = [0, 11, 12, 13, 14, 15, 16, 23, 24];
+        const skeleton: Point2D[] = keyIndices
+          .filter((idx) => lm[idx] && (lm[idx].visibility ?? 1) > 0.35)
+          .map((idx) => ({ x: this.mapX(lm[idx].x), y: this.mapY(lm[idx].y) }));
+
+        zones[zi] = {
+          detected: true,
+          x: this.zSmoothX[zi],
+          y: this.zSmoothY[zi],
+          intensity: Math.max(0.35, zones[zi].intensity),
+          jumpTriggered,
+          duckActive,
+          hands,
+          skeleton,
+        };
+      }
+
+      const primary = zones[0];
+      return {
+        mode: 'ai',
+        x: primary.x,
+        y: primary.y,
+        intensity: poses.length > 0 ? Math.max(0.4, rawIntensity) : rawIntensity,
+        jumpTriggered: primary.jumpTriggered,
+        duckActive: primary.duckActive,
+        grid: this.grid,
+        cols: this.cols,
+        rows: this.rows,
+        zones,
+        allHands,
+      };
+    }
+
+    // === FALLBACK: Frame Differencing ===
     if (activePixels > 30) {
       const targetX = sumX / activePixels / this.width;
       const targetY = sumY / activePixels / this.height;
@@ -200,16 +414,12 @@ export class MotionEngine {
     }
 
     const topIntensity = topActive / (totalPixels * 0.35);
-    const now = performance.now();
     const upwardCentroidShift = this.prevSmoothY - this.smoothY;
     const jumpTriggered =
       ((topIntensity > 0.06 && topIntensity - this.prevTopIntensity > 0.025) ||
         (activePixels > 45 && upwardCentroidShift > 0.055 && this.smoothY < 0.45)) &&
       now - this.lastJumpTime > 600;
-
-    if (jumpTriggered) {
-      this.lastJumpTime = now;
-    }
+    if (jumpTriggered) this.lastJumpTime = now;
     this.prevTopIntensity = topIntensity;
 
     const bottomIntensity = bottomActive / (totalPixels * 0.38);
@@ -217,7 +427,6 @@ export class MotionEngine {
       (activePixels > 50 && this.smoothY > 0.62) ||
       (bottomIntensity > 0.08 && topIntensity < 0.03);
 
-    // Compute per-zone motion
     const zoneTotalPixels = totalPixels / count;
     const minZonePixels = Math.max(12, Math.floor(30 / count));
     const zones: ZoneMotion[] = [];
@@ -238,7 +447,6 @@ export class MotionEngine {
         ((zTopInt > 0.06 && zTopInt - this.zPrevTop[i] > 0.025) ||
           (zActive[i] > minZonePixels + 8 && zUpShift > 0.055 && this.zSmoothY[i] < 0.45)) &&
         now - this.zLastJump[i] > 600;
-
       if (zJump) this.zLastJump[i] = now;
       this.zPrevTop[i] = zTopInt;
 
@@ -248,24 +456,29 @@ export class MotionEngine {
         (zBotInt > 0.08 && zTopInt < 0.03);
 
       zones.push({
+        detected: zActive[i] > minZonePixels,
         x: this.zSmoothX[i],
         y: this.zSmoothY[i],
         intensity: zInt,
         jumpTriggered: zJump,
         duckActive: zDuck,
+        hands: [],
+        skeleton: [],
       });
     }
 
     return {
+      mode: 'fallback',
       x: this.smoothX,
       y: this.smoothY,
-      intensity,
+      intensity: rawIntensity,
       jumpTriggered,
       duckActive,
       grid: this.grid,
       cols: this.cols,
       rows: this.rows,
       zones,
+      allHands: [],
     };
   }
 }

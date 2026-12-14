@@ -5,7 +5,7 @@ import { SnowballGame } from './games/SnowballGame';
 import { SnowClearGame } from './games/SnowClearGame';
 import { FishGame } from './games/FishGame';
 import { CameraStatus, Difficulty, GameId } from './types';
-import { MotionEngine } from './utils/motionEngine';
+import { MotionEngine, PoseStatus } from './utils/motionEngine';
 import { sound } from './utils/sound';
 
 export const App: React.FC = () => {
@@ -13,6 +13,7 @@ export const App: React.FC = () => {
   const [difficulty, setDifficulty] = useState<Difficulty>('normal');
   const [playerCount, setPlayerCount] = useState<number>(1);
   const [cameraStatus, setCameraStatus] = useState<CameraStatus>('idle');
+  const [poseStatus, setPoseStatus] = useState<PoseStatus>('loading');
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [sfxEnabled, setSfxEnabled] = useState(true);
   const [bgmEnabled, setBgmEnabled] = useState(false);
@@ -21,7 +22,7 @@ export const App: React.FC = () => {
   const [flipY, setFlipY] = useState<boolean>(() => localStorage.getItem('winter_flipY') === 'true');
 
   const hiddenVideoRef = useRef<HTMLVideoElement | null>(null);
-  const motionEngine = useMemo(() => new MotionEngine(), []);
+  const motionEngine = useMemo(() => new MotionEngine((status) => setPoseStatus(status)), []);
 
   useEffect(() => {
     motionEngine.sensitivity = sensitivity;
@@ -138,6 +139,7 @@ export const App: React.FC = () => {
           playerCount={playerCount}
           onChangePlayerCount={setPlayerCount}
           cameraStatus={cameraStatus}
+          poseStatus={poseStatus}
           onRequestCamera={requestCamera}
           stream={stream}
           sfxEnabled={sfxEnabled}

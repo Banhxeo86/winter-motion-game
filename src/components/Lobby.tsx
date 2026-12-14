@@ -12,6 +12,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { CameraStatus, Difficulty, GameId } from '../types';
+import { PoseStatus } from '../utils/motionEngine';
 import { sound } from '../utils/sound';
 
 interface LobbyProps {
@@ -21,6 +22,7 @@ interface LobbyProps {
   playerCount: number;
   onChangePlayerCount: (n: number) => void;
   cameraStatus: CameraStatus;
+  poseStatus: PoseStatus;
   onRequestCamera: () => void;
   stream: MediaStream | null;
   sfxEnabled: boolean;
@@ -94,6 +96,7 @@ export const Lobby: React.FC<LobbyProps> = ({
   playerCount,
   onChangePlayerCount,
   cameraStatus,
+  poseStatus,
   onRequestCamera,
   stream,
   sfxEnabled,
@@ -202,7 +205,12 @@ export const Lobby: React.FC<LobbyProps> = ({
                 style={{ transform: `scale(${mirrorX ? -1 : 1}, ${flipY ? -1 : 1})` }}
               />
               <span className="cam-status-ok">
-                <Camera size={16} /> 웹캠 연결됨
+                <Camera size={16} />{' '}
+                {poseStatus === 'ready'
+                  ? 'AI 정밀 인식 활성'
+                  : poseStatus === 'loading'
+                    ? 'AI 인식 준비 중...'
+                    : '웹캠 모션 활성'}
               </span>
             </div>
           ) : (

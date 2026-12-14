@@ -283,6 +283,26 @@ export const SnowClearGame: React.FC<SnowClearGameProps> = ({
         }
       }
 
+      // Draw live AI hand snow-wipe cursors
+      for (const h of motion.allHands) {
+        const hx = h.x * W;
+        const hy = h.y * H;
+        const pInfo = PLAYER_COLORS[h.zoneIdx % PLAYER_COLORS.length];
+        ctx.save();
+        ctx.strokeStyle = pInfo.primary;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 24, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = '22px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('✨', hx, hy);
+        ctx.restore();
+      }
+
       // Snow puff particles
       ctx.fillStyle = '#ffffff';
       for (let i = particles.length - 1; i >= 0; i--) {

@@ -249,9 +249,14 @@ export const SnowballGame: React.FC<SnowballGameProps> = ({
             continue;
           }
 
+          const handHit =
+            cameraStatus === 'ready' &&
+            motion.allHands.some((h) => Math.hypot(h.x - t.xNorm, h.y - t.yNorm) < 0.12);
           const motionHit =
             cameraStatus === 'ready' &&
-            checkMotionInBox(motion.grid, motion.cols, motion.rows, t.xNorm, t.yNorm, 0.1) > 0.24;
+            (handHit ||
+              (motion.mode === 'fallback' &&
+                checkMotionInBox(motion.grid, motion.cols, motion.rows, t.xNorm, t.yNorm, 0.1) > 0.24));
           const touchHit = touches.some(
             (touch) => Math.hypot(touch.x - t.xNorm, touch.y - t.yNorm) < 0.13
           );
@@ -306,10 +311,15 @@ export const SnowballGame: React.FC<SnowballGameProps> = ({
           const b = bubbles[i];
           b.yNorm += b.vy * dt;
 
+          const handHit =
+            cameraStatus === 'ready' &&
+            motion.allHands.some((h) => Math.hypot(h.x - b.xNorm, h.y - b.yNorm) < b.rNorm * 1.45);
           const motionHit =
             cameraStatus === 'ready' &&
-            checkMotionInBox(motion.grid, motion.cols, motion.rows, b.xNorm, b.yNorm, b.rNorm * 1.4) >
-              0.2;
+            (handHit ||
+              (motion.mode === 'fallback' &&
+                checkMotionInBox(motion.grid, motion.cols, motion.rows, b.xNorm, b.yNorm, b.rNorm * 1.4) >
+                  0.2));
           const touchHit = touches.some(
             (touch) => Math.hypot(touch.x - b.xNorm, touch.y - b.yNorm) < b.rNorm * 1.5
           );
@@ -475,6 +485,26 @@ export const SnowballGame: React.FC<SnowballGameProps> = ({
           ctx.fillText(b.emoji, bx, by);
           ctx.restore();
         }
+      }
+
+      // Draw live AI hand snowball cursors for pinpoint aiming
+      for (const h of motion.allHands) {
+        const hx = h.x * W;
+        const hy = h.y * H;
+        const pInfo = PLAYER_COLORS[h.zoneIdx % PLAYER_COLORS.length];
+        ctx.save();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.strokeStyle = pInfo.primary;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = '20px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('❄️', hx, hy);
+        ctx.restore();
       }
 
       for (let i = bursts.length - 1; i >= 0; i--) {
